@@ -87,7 +87,7 @@ The control plane in this repository owns page navigation below
 404, while unknown API, worker, and static-asset requests retain the native JSON
 404 contract. Caddy does not duplicate or guess the application route table.
 
-That instance is managed by the Caddy, systemd, restricted-sudo, and atomic-release definitions in `Personal-Website/ops`. A merge to protected `main` lets its isolated GitHub runner deploy only the reviewed control-plane package. The host caps previews at 512 MiB and prunes artifacts after seven days; RAW media, transcripts, evidence frames, Ollama, and Resolve stay on the workstation.
+That instance is managed by the Caddy, systemd, restricted-sudo, and atomic-release definitions in `Personal-Website/ops`. A merge to protected `main` lets its GitHub-hosted runner using OIDC and SSM deploy only the reviewed control-plane package. The host caps previews at 512 MiB and prunes artifacts after seven days; RAW media, transcripts, evidence frames, Ollama, and Resolve stay on the workstation.
 
 Set two different random secrets on the deployment host and launch the control
 plane:
