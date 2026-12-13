@@ -44,7 +44,7 @@ jobs:
           cp -a src release/app/src
           cp -a web release/app/web
           printf '%s\n' "$GITHUB_SHA" > release/.deploy-commit
-          tar -C release -czf cybereditor-control.tgz .
+          tar -C release -czf cybereditor-control.tgz .deploy-commit app
       - name: Upload control plane
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
@@ -56,16 +56,80 @@ jobs:
   deploy-control-plane:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: package
-    runs-on: [self-hosted, production, cybereditor]
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      id-token: write
+    concurrency: cybereditor-production
     environment:
       name: production
       url: https://tonytan.me/cybereditor/?demo=1
     steps:
+      - name: Check out pinned host key and verified plugin installer
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+
       - name: Download control plane
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           name: cybereditor-${{ github.sha }}
-      - name: Deploy reviewed control plane
-        run: sudo /usr/local/sbin/deploy-cybereditor-control < cybereditor-control.tgz
+
+      - name: Exchange GitHub OIDC for the repository-scoped AWS role
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::749355576137:role/TonyTanDeployCyberEditor
+          aws-region: us-east-2
+          role-duration-seconds: 900
+          role-session-name: tonytan-${{ github.run_id }}
+          allowed-account-ids: "749355576137"
+          mask-aws-account-id: true
+          unset-current-credentials: true
+
+      - name: Install the signature-verified AWS session plugin
+        run: bash .github/install-session-manager-plugin.sh
+
+      - name: Deploy through SSM and the repository-scoped SSH key
+        env:
+          PRODUCTION_DEPLOY_KEY: ${{ secrets.PRODUCTION_DEPLOY_KEY }}
+        run: |
+          umask 077
+          test -n "${PRODUCTION_DEPLOY_KEY:-}"
+          install -d -m 0700 "$HOME/.ssh"
+          printf '%s\n' "$PRODUCTION_DEPLOY_KEY" > "$HOME/.ssh/production_deploy"
+          chmod 0600 "$HOME/.ssh/production_deploy"
+          install -m 0644 .github/tonytan.me_known_hosts "$HOME/.ssh/known_hosts"
+          readonly release_bucket="tonytan-project-releases-749355576137-us-east-2"
+          readonly app_id="cybereditor"
+          release_size="$(stat -c %s cybereditor-control.tgz)"
+          (( release_size > 0 && release_size <= 16 * 1024 * 1024 ))
+          release_sha256="$(sha256sum cybereditor-control.tgz | awk '{print $1}')"
+          release_key="${app_id}/${GITHUB_SHA}.tgz"
+          aws s3api put-object \
+            --bucket "$release_bucket" \
+            --key "$release_key" \
+            --body cybereditor-control.tgz \
+            --checksum-algorithm SHA256 \
+            --server-side-encryption AES256 \
+            --expected-bucket-owner 749355576137 \
+            --no-cli-pager >/dev/null
+          release_url="$(aws s3 presign "s3://${release_bucket}/${release_key}" --region us-east-2 --expires-in 900)"
+          echo "::add-mask::$release_url"
+          printf 'TONYTAN_S3_RELEASE_V1\n%s\n%s\n%s\n%s\n' \
+            "$GITHUB_SHA" "$release_size" "$release_sha256" "$release_url" \
+            > release.manifest
+          ssh -i "$HOME/.ssh/production_deploy" \
+            -o BatchMode=yes \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            -o HostKeyAlias=tonytan.me \
+            -o "ProxyCommand=aws ssm start-session --region us-east-2 --target %h --document-name TonyTan-GitHubDeploySSH" \
+            ssm-cybereditor@i-062a7bee78347292c < release.manifest
+
       - name: Verify public source demo
         run: curl --fail --silent --show-error --retry 5 --retry-all-errors 'https://tonytan.me/cybereditor/?demo=1' >/dev/null
+      - name: Remove temporary deployment credentials
+        if: always()
+        run: rm -f -- release.manifest "$HOME/.ssh/production_deploy"

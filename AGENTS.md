@@ -29,7 +29,7 @@ Platform-specific GUI tests should also run on Windows, which is the required CI
 environment.
 
 Branch from protected `main`, open a PR, and merge after CI passes. A merge
-packages only `control_plane.py`, `src`, and `web`; the repository-scoped runner
+packages only `control_plane.py`, `src`, and `web`; the repository-scoped SSM deployer
 calls `deploy-cybereditor-control`. Caddy serves
 `https://tonytan.me/cybereditor/` and strips that prefix before proxying to
 `127.0.0.1:4020` for assets and optional `?remote=1` control-plane calls. The
